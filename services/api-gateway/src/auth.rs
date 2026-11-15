@@ -1,35 +1,17 @@
 use pingora::prelude::Session;
 
 /// Проверка: является ли путь публичным
+#[rustfmt::skip]
 pub fn is_public_path(path: &str) -> bool {
     matches!(
         path,
-        "/users/login"
-            | "/api/users/login"
             | "/users/auth/login"
-            | "/api/users/auth/login"
-            | "/users/register/validate"
-            | "/api/users/register/validate"
             | "/users/auth/register/validate"
-            | "/api/users/auth/register/validate"
-            | "/users/register/confirm"
-            | "/api/users/register/confirm"
             | "/users/auth/register/confirm"
-            | "/api/users/auth/register/confirm"
             | "/users/sessions/refresh"
-            | "/api/users/sessions/refresh"
-            | "/users/refresh"
-            | "/api/users/refresh"
-            | "/health"
-            | "/ping"
     ) || path.starts_with("/servers/public")
-        || path.starts_with("/api/servers/public")
         || path.starts_with("/users/profile/themes")
-        || path.starts_with("/api/users/profile/themes")
-        || path.starts_with("/users/themes")
-        || path.starts_with("/api/users/themes")
         || path.starts_with("/files/")
-        || path.starts_with("/api/files/")
 }
 
 /// Извлечение токена из заголовков (Authorization, Cookie, Sec-WebSocket-Protocol) или Query-параметров.
@@ -97,22 +79,12 @@ mod tests {
 
     #[test]
     fn test_public_paths() {
-        assert!(is_public_path("/users/login"));
-        assert!(is_public_path("/api/users/login"));
         assert!(is_public_path("/users/auth/login"));
-        assert!(is_public_path("/api/users/auth/login"));
-        assert!(is_public_path("/users/register/validate"));
         assert!(is_public_path("/users/auth/register/validate"));
-        assert!(is_public_path("/users/register/confirm"));
         assert!(is_public_path("/users/auth/register/confirm"));
-        assert!(is_public_path("/health"));
-        assert!(is_public_path("/ping"));
         assert!(is_public_path("/users/sessions/refresh"));
-        assert!(is_public_path("/api/users/sessions/refresh"));
         assert!(is_public_path("/servers/public/1"));
-
-        assert!(!is_public_path("/users/@me"));
-        assert!(!is_public_path("/servers"));
+        assert!(!is_public_path("/servers/public"));
         assert!(!is_public_path("/ws"));
     }
 }

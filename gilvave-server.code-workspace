@@ -97,10 +97,29 @@
                 "problemMatcher": []
             },
             {
-                "label": "DEV: COMPOSE + RUN ALL",
+                "label": "EXEC ALL SERVICES",
+                "dependsOn": [
+                    "EXEC HTTP",
+                    "EXEC WS GATEWAY",
+                    "EXEC API GATEWAY"
+                ],
+                "dependsOrder": "parallel",
+                "problemMatcher": []
+            },
+            {
+                "label": "COMPOSE + RUN ALL",
                 "dependsOn": [
                     "docker compose up",
                     "RUN ALL SERVICES"
+                ],
+                "dependsOrder": "sequence",
+                "problemMatcher": []
+            },
+            {
+                "label": "COMPOSE + EXEC ALL",
+                "dependsOn": [
+                    "docker compose up",
+                    "EXEC ALL SERVICES"
                 ],
                 "dependsOrder": "sequence",
                 "problemMatcher": []
@@ -127,6 +146,33 @@
                 "label": "API GATEWAY RUN",
                 "type": "shell",
                 "command": "cargo run -p gilvave-api-gateway",
+                "problemMatcher": [
+                    "$rustc-watch"
+                ],
+                "isBackground": true,
+            },
+            {
+                "label": "EXEC HTTP",
+                "type": "shell",
+                "command": ".\\target\\release\\gilvave-http-api",
+                "problemMatcher": [
+                    "$rustc-watch"
+                ],
+                "isBackground": true,
+            },
+            {
+                "label": "EXEC WS GATEWAY",
+                "type": "shell",
+                "command": ".\\target\\release\\gilvave-ws-gateway",
+                "problemMatcher": [
+                    "$rustc-watch"
+                ],
+                "isBackground": true
+            },
+            {
+                "label": "EXEC API GATEWAY",
+                "type": "shell",
+                "command": ".\\target\\release\\gilvave-api-gateway",
                 "problemMatcher": [
                     "$rustc-watch"
                 ],
