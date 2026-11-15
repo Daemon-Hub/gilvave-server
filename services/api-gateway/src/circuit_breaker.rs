@@ -1,5 +1,5 @@
 use parking_lot::RwLock;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// Состояние предохранителя Circuit Breaker.
@@ -21,6 +21,7 @@ pub struct CircuitBreaker {
     cooldown: Duration,
     consecutive_failures: AtomicU32,
     last_failure: RwLock<Option<Instant>>,
+    half_open_in_flight: AtomicBool,
 }
 
 impl CircuitBreaker {
@@ -31,6 +32,7 @@ impl CircuitBreaker {
             cooldown: Duration::from_secs(cooldown_secs),
             consecutive_failures: AtomicU32::new(0),
             last_failure: RwLock::new(None),
+            half_open_in_flight: AtomicBool::new(false),
         }
     }
 
@@ -51,11 +53,19 @@ impl CircuitBreaker {
         if let Some(timestamp) = last_time
             && timestamp.elapsed() >= self.cooldown
         {
-            tracing::info!(
-                "[CIRCUIT BREAKER] [{}] Cooldown elapsed. Transitioning to HALF-OPEN (testing trial request)",
-                self.name
-            );
-            return (true, BreakerStatus::HalfOpen);
+            // Разрешаем строго один пробный запрос (Half-Open probe)
+            if self
+                .half_open_in_flight
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                tracing::info!(
+                    "[CIRCUIT BREAKER] [{}] Cooldown ({:?}) elapsed. Transitioning to HALF-OPEN (testing trial request)",
+                    self.name,
+                    self.cooldown
+                );
+                return (true, BreakerStatus::HalfOpen);
+            }
         }
 
         (false, BreakerStatus::Open)
@@ -63,6 +73,7 @@ impl CircuitBreaker {
 
     /// Фиксация успешного ответа апстрима
     pub fn record_success(&self) {
+        self.half_open_in_flight.store(false, Ordering::Release);
         let prev = self.consecutive_failures.swap(0, Ordering::Relaxed);
         if prev >= self.failure_threshold {
             tracing::info!(
@@ -74,6 +85,7 @@ impl CircuitBreaker {
 
     /// Фиксация сбоя подключения
     pub fn record_failure(&self) {
+        self.half_open_in_flight.store(false, Ordering::Release);
         let failures = self.consecutive_failures.fetch_add(1, Ordering::Relaxed) + 1;
         *self.last_failure.write() = Some(Instant::now());
 
@@ -82,6 +94,13 @@ impl CircuitBreaker {
                 "[CIRCUIT BREAKER] [{}] Failure threshold ({}) reached! Circuit tripped to OPEN for {:?}",
                 self.name,
                 self.failure_threshold,
+                self.cooldown
+            );
+        } else if failures > self.failure_threshold {
+            tracing::warn!(
+                "[CIRCUIT BREAKER] [{}] Trial probe failed (consecutive failures: {}). Circuit remains OPEN for {:?}",
+                self.name,
+                failures,
                 self.cooldown
             );
         } else {

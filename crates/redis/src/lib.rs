@@ -133,14 +133,8 @@ impl RedisService {
         for sid in sids {
             let mut key_buf = [0u8; 46];
             let key = encode_blacklist_key(*sid, &mut key_buf);
-            trx.set::<(), &str, _>(
-                key,
-                1,
-                Some(Expiration::EXAT(exp)),
-                None,
-                false,
-            )
-            .await?;
+            trx.set::<(), &str, _>(key, 1, Some(Expiration::EXAT(exp)), None, false)
+                .await?;
         }
 
         trx.exec::<()>(true).await?;

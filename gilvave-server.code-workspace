@@ -87,6 +87,42 @@
                 ]
             },
             {
+                "label": "BUILD HTTP",
+                "type": "shell",
+                "command": "cargo build -r -p gilvave-http-api",
+                "group": {
+                    "kind": "build",
+                    "isDefault": true
+                },
+                "problemMatcher": [
+                    "$rustc"
+                ]
+            },
+            {
+                "label": "BUILD WS GATEWAY",
+                "type": "shell",
+                "command": "cargo build -r -p gilvave-ws-gateway",
+                "group": {
+                    "kind": "build",
+                    "isDefault": true
+                },
+                "problemMatcher": [
+                    "$rustc"
+                ]
+            },
+            {
+                "label": "BUILD API GATEWAY",
+                "type": "shell",
+                "command": "cargo build -r -p gilvave-api-gateway",
+                "group": {
+                    "kind": "build",
+                    "isDefault": true
+                },
+                "problemMatcher": [
+                    "$rustc"
+                ]
+            },
+            {
                 "label": "RUN ALL SERVICES",
                 "dependsOn": [
                     "HTTP RUN",

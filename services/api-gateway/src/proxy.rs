@@ -17,16 +17,9 @@ use gilvave_security::jwt::decode_jwt;
 const MAX_PAYLOAD_SIZE: usize = 105 * 1024 * 1024;
 
 const RATE_LIMIT_BODY: &[u8] = b"{\"error\":\"Too Many Requests: Rate limit exceeded\"}";
-const RATE_LIMIT_LEN: &str = "48";
-
 const PAYLOAD_TOO_LARGE_BODY: &[u8] = b"{\"error\":\"Payload Too Large: Maximum size is 100MB\"}";
-const PAYLOAD_TOO_LARGE_LEN: &str = "52";
-
-const CIRCUIT_BREAKER_BODY: &[u8] = b"{\"error\":\"Service temporarily unavailable. Circuit breaker is open. Please try again in 5 seconds.\"}";
-const CIRCUIT_BREAKER_LEN: &str = "105";
-
+const CIRCUIT_BREAKER_BODY: &[u8] = b"{\"error\":\"Service temporarily unavailable. Circuit breaker is open. Please try again in 10 seconds.\"}";
 const UNAUTHORIZED_BODY: &[u8] = b"{\"error\":\"Unauthorized: Invalid or revoked token\"}";
-const UNAUTHORIZED_LEN: &str = "49";
 
 #[inline]
 fn format_ip(ip: IpAddr, buf: &mut [u8; 45]) -> &str {
@@ -70,8 +63,8 @@ impl GilvaveApiGateway {
         Self {
             http_upstream,
             ws_upstream,
-            http_breaker: CircuitBreaker::new("HTTP-API", 5, 5),
-            ws_breaker: CircuitBreaker::new("WS-GATEWAY", 5, 5),
+            http_breaker: CircuitBreaker::new("HTTP-API", 5, 10),
+            ws_breaker: CircuitBreaker::new("WS-GATEWAY", 5, 10),
             rate_limiter: RateLimiter::new(10, Duration::from_secs(1)),
             redis: OnceCell::new(),
         }
@@ -181,7 +174,7 @@ impl ProxyHttp for GilvaveApiGateway {
             let _ = resp.append_header("Retry-After", "1");
             let _ = resp.append_header("X-Request-ID", &*req_id_str);
             let body = Bytes::from_static(RATE_LIMIT_BODY);
-            let _ = resp.append_header("Content-Length", RATE_LIMIT_LEN);
+            let _ = resp.append_header("Content-Length", body.len().to_string());
 
             session.write_response_header(Box::new(resp), false).await?;
             session.write_response_body(Some(body), true).await?;
@@ -198,7 +191,7 @@ impl ProxyHttp for GilvaveApiGateway {
             let _ = resp.append_header("Content-Type", "application/json");
             let _ = resp.append_header("X-Request-ID", &*req_id_str);
             let body = Bytes::from_static(PAYLOAD_TOO_LARGE_BODY);
-            let _ = resp.append_header("Content-Length", PAYLOAD_TOO_LARGE_LEN);
+            let _ = resp.append_header("Content-Length", body.len().to_string());
 
             session.write_response_header(Box::new(resp), false).await?;
             session.write_response_body(Some(body), true).await?;
@@ -229,10 +222,10 @@ impl ProxyHttp for GilvaveApiGateway {
             let mut resp = ResponseHeader::build(503, None)?;
             attach_cors_headers(&mut resp, session);
             let _ = resp.append_header("Content-Type", "application/json");
-            let _ = resp.append_header("Retry-After", "5");
+            let _ = resp.append_header("Retry-After", "10");
             let _ = resp.append_header("X-Request-ID", &*req_id_str);
             let body = Bytes::from_static(CIRCUIT_BREAKER_BODY);
-            let _ = resp.append_header("Content-Length", CIRCUIT_BREAKER_LEN);
+            let _ = resp.append_header("Content-Length", body.len().to_string());
 
             session.write_response_header(Box::new(resp), false).await?;
             session.write_response_body(Some(body), true).await?;
@@ -295,7 +288,8 @@ impl ProxyHttp for GilvaveApiGateway {
                             Err("Session revoked".to_string())
                         } else {
                             let mut user_id_buf = [0u8; 36];
-                            let user_id_str = claims.sub.encode_hyphenated(&mut user_id_buf).to_string();
+                            let user_id_str =
+                                claims.sub.encode_hyphenated(&mut user_id_buf).to_string();
                             let claims_json = serde_json::to_string(&claims).unwrap_or_default();
                             Ok((user_id_str, claims_json))
                         }
@@ -324,7 +318,7 @@ impl ProxyHttp for GilvaveApiGateway {
                     let _ = resp.append_header("Content-Type", "application/json");
                     let _ = resp.append_header("X-Request-ID", &*req_id_str);
                     let body = Bytes::from_static(UNAUTHORIZED_BODY);
-                    let _ = resp.append_header("Content-Length", UNAUTHORIZED_LEN);
+                    let _ = resp.append_header("Content-Length", body.len().to_string());
 
                     session.write_response_header(Box::new(resp), false).await?;
                     session.write_response_body(Some(body), true).await?;

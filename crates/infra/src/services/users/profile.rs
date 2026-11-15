@@ -6,7 +6,7 @@ use crate::db::Database;
 use gilvave_core::{
     dto::users::{
         UserView,
-        profile::{Avatar, CreateThemeInfo, UpdateProfileInfo, ProfileView, Theme},
+        profile::{Avatar, CreateThemeInfo, ProfileView, Theme, UpdateProfileInfo},
     },
     error::*,
     ids::UserId,
@@ -94,12 +94,7 @@ impl ProfileService {
                     bio = COALESCE($3, profile.bio),
                     avatar = COALESCE($4, profile.avatar);
                 "#,
-                &[
-                    &user_id,
-                    &name_val,
-                    &info.bio,
-                    &info.avatar,
-                ],
+                &[&user_id, &name_val, &info.bio, &info.avatar],
             )
             .await?;
 
@@ -192,22 +187,20 @@ impl ProfileService {
             {
                 f
             }
-            _ => {
-                match image::guess_format(&avatar.bytes) {
-                    Ok(f)
-                        if f == ImageFormat::Jpeg
-                            || f == ImageFormat::Png
-                            || f == ImageFormat::WebP =>
-                    {
-                        f
-                    }
-                    _ => {
-                        return Err(CoreError::UnsupportedMediaType(
-                            "Only JPEG, PNG, WebP images are supported".to_string(),
-                        ));
-                    }
+            _ => match image::guess_format(&avatar.bytes) {
+                Ok(f)
+                    if f == ImageFormat::Jpeg
+                        || f == ImageFormat::Png
+                        || f == ImageFormat::WebP =>
+                {
+                    f
                 }
-            }
+                _ => {
+                    return Err(CoreError::UnsupportedMediaType(
+                        "Only JPEG, PNG, WebP images are supported".to_string(),
+                    ));
+                }
+            },
         };
 
         let img = match image::load_from_memory(&avatar.bytes) {

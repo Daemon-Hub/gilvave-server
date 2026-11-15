@@ -129,4 +129,26 @@ impl ChannelsService {
             .map(ChannelView::from_row)
             .collect::<Result<Vec<_>, _>>()
     }
+
+    pub async fn get_by_id(
+        &self,
+        channel_id: ChannelId,
+    ) -> Result<Option<ChannelView>, DatabaseError> {
+        let row = self
+            .db
+            .query_opt(
+                r#"
+                SELECT id, name, type, position
+                FROM channels
+                WHERE id = $1;
+                "#,
+                &[&channel_id.0],
+            )
+            .await?;
+
+        match row {
+            Some(r) => Ok(Some(ChannelView::from_row(&r)?)),
+            None => Ok(None),
+        }
+    }
 }

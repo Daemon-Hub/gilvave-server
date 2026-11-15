@@ -1,6 +1,6 @@
+mod files;
 mod servers;
 mod users;
-mod files;
 
 use axum::Router;
 

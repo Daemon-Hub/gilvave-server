@@ -2,14 +2,16 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock};
 
 use gilvave_core::{
-    dto::messages::MessageView,
+    dto::{
+        messages::MessageView,
+        voice::{VoiceParticipantView, VoiceSignalData},
+    },
     ids::{ChannelId, MessageId, ServerId, UserId},
 };
 
 static HEARTBEAT_ACK_JSON: LazyLock<Arc<str>> =
     LazyLock::new(|| Arc::from("{\"op\":\"HEARTBEAT_ACK\"}"));
-static HELLO_JSON: LazyLock<Arc<str>> =
-    LazyLock::new(|| Arc::from("{\"op\":\"HELLO\"}"));
+static HELLO_JSON: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from("{\"op\":\"HELLO\"}"));
 static JOIN_SUCCESS_JSON: LazyLock<Arc<str>> =
     LazyLock::new(|| Arc::from("{\"op\":\"JOIN_SUCCESS\"}"));
 
@@ -40,6 +42,39 @@ pub enum ServerEvent {
     },
     UserOffline {
         user_id: UserId,
+    },
+    VoiceRoomJoined {
+        channel_id: ChannelId,
+        participants: Vec<VoiceParticipantView>,
+    },
+    VoiceParticipantJoined {
+        channel_id: ChannelId,
+        participant: VoiceParticipantView,
+    },
+    VoiceParticipantLeft {
+        channel_id: ChannelId,
+        user_id: UserId,
+    },
+    VoiceStateUpdate {
+        channel_id: ChannelId,
+        user_id: UserId,
+        is_muted: bool,
+        is_deafened: bool,
+    },
+    VoiceSignal {
+        channel_id: ChannelId,
+        signal: VoiceSignalData,
+    },
+    VoiceSpeaking {
+        channel_id: ChannelId,
+        user_id: UserId,
+        is_speaking: bool,
+    },
+    VoiceVideoState {
+        channel_id: ChannelId,
+        user_id: UserId,
+        is_camera_on: bool,
+        is_screen_sharing: bool,
     },
 }
 

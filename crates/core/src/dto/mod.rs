@@ -2,6 +2,7 @@ pub mod files;
 pub mod messages;
 pub mod servers;
 pub mod users;
+pub mod voice;
 
 /// Макрос создает десериализатор из Row в нужный тип с поддержкой вложенных структур.
 /// Для вложенных структур так же нужно вызвать данный макрос.

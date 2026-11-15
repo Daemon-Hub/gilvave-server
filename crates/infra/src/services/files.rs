@@ -18,10 +18,7 @@ impl FilesService {
     }
 
     /// Создание записи файла
-    pub async fn create(
-        &self,
-        info: CreateFileInfo,
-    ) -> Result<File, DatabaseError> {
+    pub async fn create(&self, info: CreateFileInfo) -> Result<File, DatabaseError> {
         let message_uuid = info.message_id.map(|id| id.0);
         let row = self
             .db
@@ -64,7 +61,10 @@ impl FilesService {
     }
 
     /// Получение файлов сообщения
-    pub async fn get_by_message_id(&self, message_id: MessageId) -> Result<Vec<File>, DatabaseError> {
+    pub async fn get_by_message_id(
+        &self,
+        message_id: MessageId,
+    ) -> Result<Vec<File>, DatabaseError> {
         let rows = self
             .db
             .query(
@@ -85,7 +85,11 @@ impl FilesService {
     }
 
     /// Удаление файла по ID
-    pub async fn delete(&self, file_id: FileId, user_id: UserId) -> Result<Option<File>, DatabaseError> {
+    pub async fn delete(
+        &self,
+        file_id: FileId,
+        user_id: UserId,
+    ) -> Result<Option<File>, DatabaseError> {
         let row_opt = self
             .db
             .query_opt(
@@ -102,7 +106,10 @@ impl FilesService {
     }
 
     /// Удаление файлов сообщения
-    pub async fn delete_by_message_id(&self, message_id: MessageId) -> Result<Vec<File>, DatabaseError> {
+    pub async fn delete_by_message_id(
+        &self,
+        message_id: MessageId,
+    ) -> Result<Vec<File>, DatabaseError> {
         let rows = self
             .db
             .query(

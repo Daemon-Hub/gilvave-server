@@ -24,3 +24,4 @@ gilvave-infra = { path = "../../crates/infra" }
 gilvave-messaging = { path = "../../crates/messaging" }
 gilvave-settings = { path = "../../crates/settings" }
 gilvave-redis = { path = "../../crates/redis" }
+gilvave-sfu = { path = "../../crates/sfu" }

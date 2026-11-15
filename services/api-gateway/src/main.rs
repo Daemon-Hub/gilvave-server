@@ -46,12 +46,6 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut server = Server::new(None)?;
     server.bootstrap();
 
-    let gateway = GilvaveApiGateway::new(
-        settings!().http_api_upstream.to_string(),
-        settings!().ws_gateway_upstream.to_string(),
-    );
-    let mut proxy = http_proxy_service(&server.configuration, gateway);
-
     let cert_candidates = [
         ("certs/cert.pem", "certs/key.pem"),
         (
@@ -64,6 +58,12 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let found_cert = cert_candidates
         .iter()
         .find(|(c, k)| Path::new(c).exists() && Path::new(k).exists());
+
+    let gateway = GilvaveApiGateway::new(
+        settings!().http_api_upstream.to_string(),
+        settings!().ws_gateway_upstream.to_string(),
+    );
+    let mut proxy = http_proxy_service(&server.configuration, gateway);
 
     if let Some((cert, key)) = found_cert {
         proxy.add_tls(settings!().gateway_listen_addr, cert, key)?;

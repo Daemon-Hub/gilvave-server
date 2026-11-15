@@ -27,7 +27,10 @@ pub async fn refresh_token(
     headers: HeaderMap,
     body: Option<Json<RefreshTokenRequest>>,
 ) -> Result<Response, CoreError> {
-    let body_token = body.as_ref().map(|b| b.refresh_token.as_str()).unwrap_or("");
+    let body_token = body
+        .as_ref()
+        .map(|b| b.refresh_token.as_str())
+        .unwrap_or("");
     let (raw_refresh_token, is_web) =
         if let Some(cookie_token) = extract_cookie(&headers, "refresh_token") {
             (cookie_token, true)

@@ -10,6 +10,7 @@ use gilvave_core::{
     dto::{
         messages::{CreateInfo, GetHistoryInfo},
         users::User,
+        voice::VoiceSignalData,
     },
     ids::{ChannelId, MessageId, ServerId},
     validation::validate_message,
@@ -56,6 +57,30 @@ pub enum ClientEvent {
         channel_id: ChannelId,
         #[serde(with = "time::serde::rfc3339")]
         timestamp: time::OffsetDateTime,
+    },
+    JoinVoiceChannel {
+        channel_id: ChannelId,
+    },
+    LeftVoiceChannel {
+        channel_id: ChannelId,
+    },
+    VoiceStateUpdate {
+        channel_id: ChannelId,
+        is_muted: bool,
+        is_deafened: bool,
+    },
+    VoiceSignal {
+        channel_id: ChannelId,
+        signal: VoiceSignalData,
+    },
+    VoiceSpeaking {
+        channel_id: ChannelId,
+        is_speaking: bool,
+    },
+    VoiceVideoState {
+        channel_id: ChannelId,
+        is_camera_on: bool,
+        is_screen_sharing: bool,
     },
 }
 
@@ -149,7 +174,9 @@ impl EventHandler for ClientEvent {
                                 .to_json(),
                             )
                             .map_err(|e| {
-                                tracing::error!("[WS] Failed to send message created event error: {e}")
+                                tracing::error!(
+                                    "[WS] Failed to send message created event error: {e}"
+                                )
                             })
                             .ok();
                     }
@@ -171,7 +198,9 @@ impl EventHandler for ClientEvent {
                                 .to_json(),
                             )
                             .map_err(|e| {
-                                tracing::error!("[WS] Failed to send message update event error: {e}")
+                                tracing::error!(
+                                    "[WS] Failed to send message update event error: {e}"
+                                )
                             })
                             .ok();
                         return;
@@ -198,7 +227,9 @@ impl EventHandler for ClientEvent {
                                     .to_json(),
                                 )
                                 .map_err(|e| {
-                                    tracing::error!("[WS] Failed to send message update event error: {e}")
+                                    tracing::error!(
+                                        "[WS] Failed to send message update event error: {e}"
+                                    )
                                 })
                                 .ok();
                         }
@@ -376,6 +407,207 @@ impl EventHandler for ClientEvent {
                     }
                 };
                 _ = sender.send(ServerEvent::ChannelHistoryAfter(history).to_json());
+            }
+            Self::JoinVoiceChannel { channel_id } => {
+                let channel = match state.servers_service.channels.get_by_id(channel_id).await {
+                    Ok(Some(ch)) => ch,
+                    Ok(None) => {
+                        let _ = sender.send(
+                            ServerEvent::Error {
+                                message: "Voice channel not found".into(),
+                            }
+                            .to_json(),
+                        );
+                        return;
+                    }
+                    Err(e) => {
+                        tracing::error!("[WS] Failed to fetch channel {channel_id}: {e}");
+                        let _ = sender.send(
+                            ServerEvent::Error {
+                                message: "Failed to verify channel".into(),
+                            }
+                            .to_json(),
+                        );
+                        return;
+                    }
+                };
+
+                if channel.r#type != gilvave_core::dto::servers::channels::ChannelType::VOICE {
+                    let _ = sender.send(
+                        ServerEvent::Error {
+                            message: "Channel is not a voice channel".into(),
+                        }
+                        .to_json(),
+                    );
+                    return;
+                }
+
+                let current_vc = state
+                    .user_voice_channels
+                    .read()
+                    .await
+                    .get(&user.id)
+                    .copied();
+                if let Some(prev_cid) = current_vc {
+                    if prev_cid == channel_id {
+                        let participants_guard = state.voice_participants.read().await;
+                        let participants = participants_guard
+                            .get(&channel_id)
+                            .map(|m| m.values().cloned().collect())
+                            .unwrap_or_default();
+                        let _ = sender.send(
+                            ServerEvent::VoiceRoomJoined {
+                                channel_id,
+                                participants,
+                            }
+                            .to_json(),
+                        );
+                        return;
+                    }
+                    state.leave_voice_channel(user.id).await;
+                }
+
+                let avatar = match state.users_service.profile.get_user_view(user.id).await {
+                    Ok(Some(view)) => view.profile.avatar,
+                    _ => String::new(),
+                };
+
+                let participant = gilvave_core::dto::voice::VoiceParticipantView {
+                    user_id: user.id,
+                    username: user.username.clone(),
+                    avatar,
+                    is_muted: false,
+                    is_deafened: false,
+                    is_speaking: false,
+                    is_camera_on: false,
+                    is_screen_sharing: false,
+                };
+
+                let current_participants: Vec<gilvave_core::dto::voice::VoiceParticipantView> = {
+                    let mut participants_guard = state.voice_participants.write().await;
+                    let room_map = participants_guard.entry(channel_id).or_default();
+                    room_map.insert(user.id, participant.clone());
+                    room_map.values().cloned().collect()
+                };
+
+                state
+                    .user_voice_channels
+                    .write()
+                    .await
+                    .insert(user.id, channel_id);
+                state.sfu.join(channel_id, user.id);
+
+                let _ = sender.send(
+                    ServerEvent::VoiceRoomJoined {
+                        channel_id,
+                        participants: current_participants,
+                    }
+                    .to_json(),
+                );
+
+                state
+                    .broadcast_all(&ServerEvent::VoiceParticipantJoined {
+                        channel_id,
+                        participant,
+                    })
+                    .await;
+
+                tracing::info!("[WS] User {} joined voice channel {}", user.id, channel_id);
+            }
+            Self::LeftVoiceChannel { channel_id } => {
+                let current_vc = state
+                    .user_voice_channels
+                    .read()
+                    .await
+                    .get(&user.id)
+                    .copied();
+                if current_vc == Some(channel_id) {
+                    state.leave_voice_channel(user.id).await;
+                }
+            }
+            Self::VoiceStateUpdate {
+                channel_id,
+                is_muted,
+                is_deafened,
+            } => {
+                {
+                    let mut participants_guard = state.voice_participants.write().await;
+                    if let Some(participants) = participants_guard.get_mut(&channel_id)
+                        && let Some(p) = participants.get_mut(&user.id)
+                    {
+                        p.is_muted = is_muted;
+                        p.is_deafened = is_deafened;
+                    }
+                }
+
+                state
+                    .broadcast_all(&ServerEvent::VoiceStateUpdate {
+                        channel_id,
+                        user_id: user.id,
+                        is_muted,
+                        is_deafened,
+                    })
+                    .await;
+            }
+            Self::VoiceSignal { channel_id, signal } => {
+                if let Err(e) = state.sfu.handle_signal(channel_id, user.id, signal).await {
+                    tracing::error!(
+                        "[SFU] Error handling signal for user {} in channel {}: {:?}",
+                        user.id,
+                        channel_id,
+                        e
+                    );
+                }
+            }
+            Self::VoiceSpeaking {
+                channel_id,
+                is_speaking,
+            } => {
+                {
+                    let mut participants_guard = state.voice_participants.write().await;
+                    if let Some(participants) = participants_guard.get_mut(&channel_id)
+                        && let Some(p) = participants.get_mut(&user.id)
+                    {
+                        p.is_speaking = is_speaking;
+                    }
+                }
+
+                state
+                    .broadcast_all(&ServerEvent::VoiceSpeaking {
+                        channel_id,
+                        user_id: user.id,
+                        is_speaking,
+                    })
+                    .await;
+            }
+            Self::VoiceVideoState {
+                channel_id,
+                is_camera_on,
+                is_screen_sharing,
+            } => {
+                {
+                    let mut participants_guard = state.voice_participants.write().await;
+                    if let Some(participants) = participants_guard.get_mut(&channel_id)
+                        && let Some(p) = participants.get_mut(&user.id)
+                    {
+                        p.is_camera_on = is_camera_on;
+                        p.is_screen_sharing = is_screen_sharing;
+                    }
+                }
+
+                state
+                    .sfu
+                    .update_video_state(channel_id, user.id, is_camera_on, is_screen_sharing)
+                    .await;
+
+                state
+                    .broadcast_all(&ServerEvent::VoiceVideoState {
+                        channel_id,
+                        user_id: user.id,
+                        is_camera_on,
+                        is_screen_sharing,
+                    })
+                    .await;
             }
         }
     }

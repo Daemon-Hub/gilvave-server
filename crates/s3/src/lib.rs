@@ -40,7 +40,10 @@ impl S3 {
     }
 
     /// Создание бакета
-    pub async fn create_bucket(&self, bucket: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn create_bucket(
+        &self,
+        bucket: &str,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.client.create_bucket().bucket(bucket).send().await?;
         Ok(())
     }
@@ -96,17 +99,26 @@ impl S3 {
     }
 
     /// Удаление изображения
-    pub async fn delete_image(&self, key: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn delete_image(
+        &self,
+        key: &str,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.delete_object("images", key).await
     }
 
     /// Удаление видео
-    pub async fn delete_video(&self, key: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn delete_video(
+        &self,
+        key: &str,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.delete_object("videos", key).await
     }
 
     /// Удаление файла
-    pub async fn delete_file(&self, key: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn delete_file(
+        &self,
+        key: &str,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.delete_object("files", key).await
     }
 
@@ -175,7 +187,10 @@ impl S3 {
     }
 
     /// Получение файла
-    pub async fn get_file(&self, key: &str) -> Result<AggregatedBytes, Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn get_file(
+        &self,
+        key: &str,
+    ) -> Result<AggregatedBytes, Box<dyn std::error::Error + Send + Sync>> {
         self.get("files", key).await
     }
 

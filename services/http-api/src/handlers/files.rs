@@ -26,10 +26,9 @@ pub async fn upload_file(
 
     while let Ok(Some(mut field)) = multipart.next_field().await {
         let name_attr = field.name().unwrap_or("").to_string();
-        let raw_file_name = field
-            .file_name()
-            .map(|f| f.to_string())
-            .unwrap_or_else(|| format!("file_{}", time::OffsetDateTime::now_utc().unix_timestamp()));
+        let raw_file_name = field.file_name().map(|f| f.to_string()).unwrap_or_else(|| {
+            format!("file_{}", time::OffsetDateTime::now_utc().unix_timestamp())
+        });
 
         if name_attr == "file" || file_data.is_none() {
             let mut bytes = Vec::with_capacity(64 * 1024);
@@ -55,13 +54,16 @@ pub async fn upload_file(
                 .and_then(|n| n.to_str())
                 .map(|n| n.replace('\0', "").trim().to_string())
                 .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| format!("file_{}", time::OffsetDateTime::now_utc().unix_timestamp()));
+                .unwrap_or_else(|| {
+                    format!("file_{}", time::OffsetDateTime::now_utc().unix_timestamp())
+                });
 
-            let safe_file_name = if safe_file_name.len() > 255 && safe_file_name.chars().count() > 255 {
-                safe_file_name.chars().take(255).collect::<String>()
-            } else {
-                safe_file_name
-            };
+            let safe_file_name =
+                if safe_file_name.len() > 255 && safe_file_name.chars().count() > 255 {
+                    safe_file_name.chars().take(255).collect::<String>()
+                } else {
+                    safe_file_name
+                };
 
             file_data = Some((safe_file_name, bytes));
             break;
@@ -137,14 +139,13 @@ pub async fn download_file(
         .await?
         .ok_or_else(|| CoreError::NotFound("File not found".to_string()))?;
 
-    let (bucket, key) = parse_s3_url(&file.url)
-        .ok_or_else(|| CoreError::InternalServerError("Invalid file URL in database".to_string()))?;
+    let (bucket, key) = parse_s3_url(&file.url).ok_or_else(|| {
+        CoreError::InternalServerError("Invalid file URL in database".to_string())
+    })?;
 
-    let data = state
-        .s3
-        .get_by_bucket(bucket, key)
-        .await
-        .map_err(|e| CoreError::InternalServerError(format!("Failed to retrieve file from S3: {e}")))?;
+    let data = state.s3.get_by_bucket(bucket, key).await.map_err(|e| {
+        CoreError::InternalServerError(format!("Failed to retrieve file from S3: {e}"))
+    })?;
 
     let mut headers = HeaderMap::new();
     let ct = HeaderValue::from_str(&file.mime_type)
@@ -181,8 +182,7 @@ pub async fn download_file(
     let disposition = format!(
         "{disposition_type}; filename=\"{safe_ascii_name}\"; filename*=UTF-8''{encoded_name}"
     );
-    let cd = HeaderValue::from_str(&disposition)
-        .unwrap_or(HeaderValue::from_static("inline"));
+    let cd = HeaderValue::from_str(&disposition).unwrap_or(HeaderValue::from_static("inline"));
     headers.insert(header::CONTENT_DISPOSITION, cd);
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
 

@@ -93,6 +93,23 @@ pub async fn handle_socket(ws: WebSocket, user: User, state: AppState) {
         }
     );
 
+    {
+        let participants_guard = state.voice_participants.read().await;
+        for (channel_id, room_map) in participants_guard.iter() {
+            if !room_map.is_empty() {
+                let participants: Vec<gilvave_core::dto::voice::VoiceParticipantView> =
+                    room_map.values().cloned().collect();
+                let _ = tx.send(
+                    ServerEvent::VoiceRoomJoined {
+                        channel_id: *channel_id,
+                        participants,
+                    }
+                    .to_json(),
+                );
+            }
+        }
+    }
+
     let recv_task = async {
         while let Some(Ok(msg)) = receiver.next().await {
             match msg {
@@ -140,6 +157,8 @@ async fn cleanup_user(
     user_id: UserId,
     state: &AppState,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    state.leave_voice_channel(user_id).await;
+
     tokio::join!(
         async { state.users.write().await.remove(&user_id) },
         async {

@@ -9,7 +9,7 @@ pub fn is_public_path(path: &str) -> bool {
             | "/users/auth/register/validate"
             | "/users/auth/register/confirm"
             | "/users/sessions/refresh"
-    ) || path.starts_with("/servers/public")
+    ) || path.starts_with("/servers/public/")
         || path.starts_with("/users/profile/themes")
         || path.starts_with("/files/")
 }
