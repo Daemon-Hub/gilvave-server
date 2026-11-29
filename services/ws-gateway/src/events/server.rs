@@ -30,7 +30,14 @@ pub enum ServerEvent {
         channel_id: ChannelId,
         message_id: MessageId,
     },
+    ChannelMessagesCleared {
+        channel_id: ChannelId,
+    },
     JoinSuccess,
+    DirectChannelStatus {
+        channel_id: ChannelId,
+        exists: bool,
+    },
     ChannelHistoryBefore(Vec<MessageView>),
     ChannelHistoryAfter(Vec<MessageView>),
     ServerOnline {
@@ -54,6 +61,9 @@ pub enum ServerEvent {
     VoiceParticipantLeft {
         channel_id: ChannelId,
         user_id: UserId,
+    },
+    VoiceCallMoved {
+        channel_id: ChannelId,
     },
     VoiceStateUpdate {
         channel_id: ChannelId,

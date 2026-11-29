@@ -141,7 +141,7 @@ pub async fn handle_socket(ws: WebSocket, user: User, state: AppState) {
         _ = send_task => { tracing::info!("[WS] Sender task ended for user {}", user.id.0); },
     };
 
-    cleanup_user(user.id, &state).await.ok();
+    cleanup_user(user.id, &state, &tx).await.ok();
 }
 
 pub async fn handle_event(
@@ -156,11 +156,34 @@ pub async fn handle_event(
 async fn cleanup_user(
     user_id: UserId,
     state: &AppState,
+    sender: &UnboundedSender<Arc<str>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    state.leave_voice_channel(user_id).await;
-
+    {
+        let _voice = state.lock_voice(user_id).await;
+        let voice_socket = state
+            .voice_sockets
+            .read()
+            .await
+            .get(&user_id)
+            .map(|socket| socket.sender.clone());
+        let still_in_call = voice_socket.filter(|voice_sender| !voice_sender.same_channel(sender));
+        if still_in_call.is_none() {
+            state.leave_voice_channel(user_id).await;
+        }
+        let mut users = state.users.write().await;
+        if !users
+            .get(&user_id)
+            .is_some_and(|active| active.same_channel(sender))
+        {
+            return Ok(());
+        }
+        if let Some(voice_sender) = still_in_call {
+            users.insert(user_id, voice_sender);
+            return Ok(());
+        }
+        users.remove(&user_id);
+    }
     tokio::join!(
-        async { state.users.write().await.remove(&user_id) },
         async {
             // Очищаем только каналы, в которых реально состоял пользователь (O(k) вместо O(N всех каналов системы))
             let joined = state.user_channels.write().await.remove(&user_id);

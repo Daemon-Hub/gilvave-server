@@ -9,6 +9,7 @@ use crate::{from_row, ids::ChannelId};
 pub enum ChannelType {
     TEXT,
     VOICE,
+    DIRECT,
 }
 
 // ─── Сериализация в БД ───
@@ -21,6 +22,7 @@ impl ToSql for ChannelType {
         match self {
             ChannelType::TEXT => out.extend_from_slice(b"TEXT"),
             ChannelType::VOICE => out.extend_from_slice(b"VOICE"),
+            ChannelType::DIRECT => out.extend_from_slice(b"DIRECT"),
         }
         Ok(IsNull::No)
     }
@@ -41,6 +43,7 @@ impl<'a> FromSql<'a> for ChannelType {
         match raw {
             b"TEXT" => Ok(ChannelType::TEXT),
             b"VOICE" => Ok(ChannelType::VOICE),
+            b"DIRECT" => Ok(ChannelType::DIRECT),
             _ => {
                 let s = std::str::from_utf8(raw)?;
                 Err(format!("Invalid ChannelType value: {}", s).into())

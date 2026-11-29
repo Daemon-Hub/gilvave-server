@@ -13,6 +13,35 @@ pub struct ChannelsService {
 }
 
 impl ChannelsService {
+    pub async fn exists(&self, channel_id: ChannelId) -> Result<bool, DatabaseError> {
+        let row = self
+            .db
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM channels WHERE id = $1);",
+                &[&channel_id.0],
+            )
+            .await?;
+        let exists: bool = row.get(0);
+        Ok(exists)
+    }
+
+    pub async fn create_direct_if_not_exists(
+        &self,
+        channel_id: ChannelId,
+    ) -> Result<(), DatabaseError> {
+        self.db
+            .execute(
+                r#"
+                INSERT INTO channels (id, server_id, name, type, position)
+                VALUES ($1, NULL, 'direct', 'DIRECT', 0)
+                ON CONFLICT (id) DO NOTHING;
+                "#,
+                &[&channel_id.0],
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn create(
         &self,
         server_id: ServerId,

@@ -3,7 +3,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{Mutex, MutexGuard, RwLock, mpsc};
 use uuid::Uuid;
 
 use gilvave_core::{
@@ -24,6 +24,14 @@ pub type Tx = mpsc::UnboundedSender<Arc<str>>;
 pub type Dict<K, V> = Arc<RwLock<HashMap<K, V>>>;
 
 #[derive(Clone)]
+pub(crate) struct VoiceSocket {
+    pub(crate) channel_id: ChannelId,
+    pub(crate) sender: Tx,
+}
+
+const VOICE_LOCK_SHARDS: usize = 64;
+
+#[derive(Clone)]
 pub struct AppState {
     pub node_id: Uuid,
 
@@ -32,7 +40,8 @@ pub struct AppState {
     pub user_channels: Dict<UserId, HashSet<ChannelId>>,
 
     pub sfu: Arc<VoiceRouter>,
-    pub user_voice_channels: Dict<UserId, ChannelId>,
+    pub(crate) voice_sockets: Dict<UserId, VoiceSocket>,
+    voice_locks: Arc<[Mutex<()>; VOICE_LOCK_SHARDS]>,
     pub voice_participants: Dict<ChannelId, HashMap<UserId, VoiceParticipantView>>,
 
     pub redis: RedisService,
@@ -48,16 +57,14 @@ impl AppState {
         let node_id = Uuid::new_v4();
         let users: Dict<UserId, Tx> = Arc::new(RwLock::new(HashMap::new()));
 
-        let users_for_sfu = users.clone();
+        let voice_sockets: Dict<UserId, VoiceSocket> = Arc::default();
+        let sockets_for_sfu = voice_sockets.clone();
         let signal_sender = Arc::new(
             move |channel_id: ChannelId, user_id: UserId, signal: VoiceSignalData| {
-                let users = users_for_sfu.clone();
+                let sockets = sockets_for_sfu.clone();
                 tokio::spawn(async move {
-                    let json = ServerEvent::VoiceSignal { channel_id, signal }.to_json();
-                    let users_guard = users.read().await;
-                    if let Some(user_tx) = users_guard.get(&user_id) {
-                        let _ = user_tx.send(json);
-                    }
+                    let sockets = sockets.read().await;
+                    send_voice_signal(&sockets, channel_id, user_id, signal);
                 });
             },
         );
@@ -70,7 +77,8 @@ impl AppState {
             channels: Arc::new(RwLock::new(HashMap::new())),
             user_channels: Arc::new(RwLock::new(HashMap::new())),
             sfu,
-            user_voice_channels: Arc::new(RwLock::new(HashMap::new())),
+            voice_sockets,
+            voice_locks: Arc::new(std::array::from_fn(|_| Mutex::new(()))),
             voice_participants: Arc::new(RwLock::new(HashMap::new())),
             redis: RedisService::new().await.unwrap(),
             broker: IggyBroker::new(&node_id.to_string()).await.unwrap(),
@@ -81,12 +89,30 @@ impl AppState {
         }
     }
 
-    pub async fn broadcast_all(&self, server_event: &ServerEvent) {
-        let json = server_event.to_json();
-        let users = self.users.read().await;
-        for user_tx in users.values() {
-            let _ = user_tx.send(json.clone());
-        }
+    pub(crate) async fn broadcast_voice_event(&self, event: &ServerEvent) {
+        let json = event.to_json();
+        let (users, sockets) = tokio::join!(self.users.read(), self.voice_sockets.read());
+        broadcast_to_voice_sockets(&users, &sockets, &json);
+    }
+
+    pub(crate) async fn lock_voice(&self, user_id: UserId) -> MutexGuard<'_, ()> {
+        let shard = usize::from(user_id.0.as_bytes()[15]) % VOICE_LOCK_SHARDS;
+        self.voice_locks[shard].lock().await
+    }
+
+    pub(crate) async fn owns_voice(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        sender: &Tx,
+    ) -> bool {
+        self.voice_sockets
+            .read()
+            .await
+            .get(&user_id)
+            .is_some_and(|socket| {
+                socket.channel_id == channel_id && socket.sender.same_channel(sender)
+            })
     }
 
     pub async fn broadcast_to_users(&self, uids: &[UserId], server_event: ServerEvent) {
@@ -154,40 +180,62 @@ impl AppState {
         }
     }
 
-    pub async fn leave_voice_channel(&self, user_id: UserId) -> Option<ChannelId> {
-        let prev_channel_id = {
-            let mut user_voice_channels = self.user_voice_channels.write().await;
-            user_voice_channels.remove(&user_id)
-        };
-
-        if let Some(channel_id) = prev_channel_id {
+    pub(crate) async fn leave_voice_channel(&self, user_id: UserId) {
+        let socket = self.voice_sockets.write().await.remove(&user_id);
+        if let Some(VoiceSocket { channel_id, .. }) = socket {
             self.sfu.leave(channel_id, user_id).await;
 
-            let is_empty = {
+            {
                 let mut participants_guard = self.voice_participants.write().await;
                 if let Some(participants) = participants_guard.get_mut(&channel_id) {
                     participants.remove(&user_id);
-                    participants.is_empty()
-                } else {
-                    false
+                    if participants.is_empty() {
+                        participants_guard.remove(&channel_id);
+                    }
                 }
-            };
-
-            if is_empty {
-                let mut participants_guard = self.voice_participants.write().await;
-                participants_guard.remove(&channel_id);
             }
 
-            self.broadcast_all(&ServerEvent::VoiceParticipantLeft {
+            self.broadcast_voice_event(&ServerEvent::VoiceParticipantLeft {
                 channel_id,
                 user_id,
             })
             .await;
 
             tracing::info!("[Voice] User {user_id} left voice channel {channel_id}");
-            Some(channel_id)
-        } else {
-            None
+        }
+    }
+}
+
+fn send_voice_signal(
+    sockets: &HashMap<UserId, VoiceSocket>,
+    channel_id: ChannelId,
+    user_id: UserId,
+    signal: VoiceSignalData,
+) {
+    if let Some(socket) = sockets
+        .get(&user_id)
+        .filter(|socket| socket.channel_id == channel_id)
+    {
+        let _ = socket
+            .sender
+            .send(ServerEvent::VoiceSignal { channel_id, signal }.to_json());
+    }
+}
+
+fn broadcast_to_voice_sockets(
+    users: &HashMap<UserId, Tx>,
+    sockets: &HashMap<UserId, VoiceSocket>,
+    json: &Arc<str>,
+) {
+    for sender in users.values() {
+        let _ = sender.send(json.clone());
+    }
+    for (user_id, socket) in sockets {
+        if !users
+            .get(user_id)
+            .is_some_and(|sender| sender.same_channel(&socket.sender))
+        {
+            let _ = socket.sender.send(json.clone());
         }
     }
 }
@@ -195,5 +243,52 @@ impl AppState {
 impl FromRef<AppState> for UsersService {
     fn from_ref(state: &AppState) -> Self {
         state.users_service.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gilvave_core::dto::voice::VoiceSessionType;
+
+    #[test]
+    fn another_window_cannot_take_over_an_active_voice_socket() {
+        let user = UserId::default();
+        let channel = ChannelId::default();
+        let (in_call, mut call_rx) = mpsc::unbounded_channel();
+        let (other_window, mut other_rx) = mpsc::unbounded_channel();
+        let users = HashMap::from([(user, other_window)]);
+        let sockets = HashMap::from([(
+            user,
+            VoiceSocket {
+                channel_id: channel,
+                sender: in_call,
+            },
+        )]);
+        let status = ServerEvent::VoiceVideoState {
+            channel_id: channel,
+            user_id: UserId::default(),
+            is_camera_on: false,
+            is_screen_sharing: true,
+        }
+        .to_json();
+        broadcast_to_voice_sockets(&users, &sockets, &status);
+        assert_eq!(call_rx.try_recv().ok(), Some(status.clone()));
+        assert_eq!(other_rx.try_recv().ok(), Some(status));
+
+        let signal = VoiceSignalData::Answer {
+            session: VoiceSessionType::Publisher,
+            sdp: String::new(),
+        };
+        let expected = ServerEvent::VoiceSignal {
+            channel_id: channel,
+            signal: signal.clone(),
+        }
+        .to_json();
+        send_voice_signal(&sockets, channel, user, signal.clone());
+        send_voice_signal(&sockets, ChannelId::default(), user, signal);
+        assert_eq!(call_rx.try_recv().ok(), Some(expected));
+        assert!(call_rx.try_recv().is_err());
+        assert!(other_rx.try_recv().is_err());
     }
 }

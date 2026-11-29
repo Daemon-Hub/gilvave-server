@@ -34,17 +34,24 @@ impl VoiceRouter {
 
     /// Adds a user into a voice channel's SFU room.
     pub fn join(&self, channel_id: ChannelId, user_id: UserId) -> Arc<PeerSession> {
-        let room = self.get_or_create_room(channel_id);
+        let room = self
+            .rooms
+            .entry(channel_id)
+            .or_insert_with(|| Arc::new(VoiceRoom::new(channel_id, self.signal_sender.clone())));
         room.add_participant(user_id)
     }
 
     /// Disconnects a user from a voice channel's SFU room and cleans up empty rooms.
     pub async fn leave(&self, channel_id: ChannelId, user_id: UserId) {
-        if let Some(room) = self.rooms.get(&channel_id) {
+        if let Some(room) = self.rooms.get(&channel_id).map(|r| r.clone()) {
             room.remove_participant(user_id).await;
-            if room.participants.is_empty() {
-                drop(room);
-                self.rooms.remove(&channel_id);
+            if self
+                .rooms
+                .remove_if(&channel_id, |_, current| {
+                    Arc::ptr_eq(current, &room) && current.participants.is_empty()
+                })
+                .is_some()
+            {
                 tracing::info!("[SFU] Voice room {} disposed (empty)", channel_id);
             }
         }
@@ -58,7 +65,7 @@ impl VoiceRouter {
         is_camera_on: bool,
         is_screen_sharing: bool,
     ) {
-        if let Some(room) = self.rooms.get(&channel_id) {
+        if let Some(room) = self.rooms.get(&channel_id).map(|r| r.clone()) {
             room.update_video_state(user_id, is_camera_on, is_screen_sharing)
                 .await;
         }

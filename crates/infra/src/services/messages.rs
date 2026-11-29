@@ -81,6 +81,19 @@ impl MessagesService {
         Ok(count > 0)
     }
 
+    pub async fn clear_channel_messages(&self, channel_id: ChannelId) -> Result<(), DatabaseError> {
+        self.db
+            .execute(
+                r#"
+                DELETE FROM messages
+                WHERE channel_id = $1;
+                "#,
+                &[&channel_id.0],
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn get_history_before(
         &self,
         info: GetHistoryInfo,

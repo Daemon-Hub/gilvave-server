@@ -1,6 +1,7 @@
 CREATE TYPE channel_type AS ENUM (
     'TEXT', 
-    'VOICE'
+    'VOICE',
+    'DIRECT'
 );
 
 CREATE TABLE channels (

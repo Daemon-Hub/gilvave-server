@@ -15,6 +15,8 @@ pub enum VoiceSignalData {
     Offer {
         session: VoiceSessionType,
         sdp: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen_stream_id: Option<String>,
     },
     Answer {
         session: VoiceSessionType,
@@ -34,7 +36,7 @@ pub enum VoiceSignalData {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum VideoCodecPreference {
     #[default]
-    Auto,
+    #[serde(alias = "AUTO")]
     Vp8,
     H264,
     Vp9,
@@ -42,19 +44,17 @@ pub enum VideoCodecPreference {
 }
 
 impl VideoCodecPreference {
-    pub fn mime_type(&self) -> Option<&'static str> {
+    pub fn mime_type(&self) -> &'static str {
         match self {
-            Self::Auto => None,
-            Self::Vp8 => Some("video/VP8"),
-            Self::H264 => Some("video/H264"),
-            Self::Vp9 => Some("video/VP9"),
-            Self::Av1 => Some("video/AV1"),
+            Self::Vp8 => "video/VP8",
+            Self::H264 => "video/H264",
+            Self::Vp9 => "video/VP9",
+            Self::Av1 => "video/AV1",
         }
     }
 
     pub fn display_name(&self) -> &'static str {
         match self {
-            Self::Auto => "Авто (VP8)",
             Self::Vp8 => "VP8 (Базовый)",
             Self::H264 => "H.264 (Аппаратный)",
             Self::Vp9 => "VP9 (Высокая четкость)",
@@ -64,7 +64,6 @@ impl VideoCodecPreference {
 
     pub fn short_name(&self) -> &'static str {
         match self {
-            Self::Auto => "Авто",
             Self::Vp8 => "VP8",
             Self::H264 => "H.264",
             Self::Vp9 => "VP9",

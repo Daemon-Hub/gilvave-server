@@ -20,6 +20,9 @@ pub enum BrokerEvent {
         channel_id: ChannelId,
         message_id: MessageId,
     },
+    ChannelMessagesCleared {
+        channel_id: ChannelId,
+    },
     UserOnline {
         user_id: UserId,
         server_ids: Vec<ServerId>,
@@ -51,6 +54,10 @@ impl BrokerEvent {
                     channel_id,
                     message_id,
                 };
+                state.broadcast_to_channel(channel_id, server_event).await;
+            }
+            Self::ChannelMessagesCleared { channel_id } => {
+                let server_event = ServerEvent::ChannelMessagesCleared { channel_id };
                 state.broadcast_to_channel(channel_id, server_event).await;
             }
             Self::UserOnline {

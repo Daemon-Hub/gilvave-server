@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::subscriptions::Subscriptions;
 use std::sync::Arc;
-use tokio::sync::{RwLock, broadcast};
+use tokio::sync::{Mutex, RwLock, broadcast};
 
 use gilvave_core::ids::UserId;
 use rtc::media_stream::MediaStreamTrack;
@@ -21,10 +21,8 @@ pub enum TrackKindType {
     Audio,
     Camera,
     Screen,
+    ScreenAudio,
 }
-
-pub type TrackBinding = (Arc<TrackLocalStaticRTP>, u32);
-pub type SubscribedTracks = Arc<RwLock<HashMap<(UserId, TrackKindType), TrackBinding>>>;
 
 /// Session representing a single participant in an SFU room.
 pub struct PeerSession {
@@ -36,13 +34,15 @@ pub struct PeerSession {
     pub audio_broadcast_tx: broadcast::Sender<Packet>,
     pub video_broadcast_tx: broadcast::Sender<Packet>,
     pub screen_broadcast_tx: broadcast::Sender<Packet>,
+    pub screen_audio_broadcast_tx: broadcast::Sender<Packet>,
     pub camera_track_remote: Arc<RwLock<Option<Arc<dyn TrackRemote>>>>,
     pub screen_track_remote: Arc<RwLock<Option<Arc<dyn TrackRemote>>>>,
-    pub camera_codec: Arc<RwLock<Option<RTCRtpCodec>>>,
-    pub screen_codec: Arc<RwLock<Option<RTCRtpCodec>>>,
+    pub screen_audio_track_remote: Arc<RwLock<Option<Arc<dyn TrackRemote>>>>,
+    pub(crate) screen_stream_id: RwLock<Option<String>>,
     pub is_camera_active: std::sync::atomic::AtomicBool,
     pub is_screen_active: std::sync::atomic::AtomicBool,
-    pub subscribed_tracks: SubscribedTracks,
+    pub is_screen_audio_active: std::sync::atomic::AtomicBool,
+    pub(crate) subscriptions: Mutex<Subscriptions>,
 }
 
 impl PeerSession {
@@ -50,6 +50,7 @@ impl PeerSession {
         let (audio_broadcast_tx, _) = broadcast::channel(RTP_BROADCAST_BUFFER_SIZE);
         let (video_broadcast_tx, _) = broadcast::channel(RTP_BROADCAST_BUFFER_SIZE);
         let (screen_broadcast_tx, _) = broadcast::channel(RTP_BROADCAST_BUFFER_SIZE);
+        let (screen_audio_broadcast_tx, _) = broadcast::channel(RTP_BROADCAST_BUFFER_SIZE);
         Self {
             user_id,
             publisher_pc: Arc::new(RwLock::new(None)),
@@ -59,25 +60,28 @@ impl PeerSession {
             audio_broadcast_tx,
             video_broadcast_tx,
             screen_broadcast_tx,
+            screen_audio_broadcast_tx,
             camera_track_remote: Arc::new(RwLock::new(None)),
             screen_track_remote: Arc::new(RwLock::new(None)),
-            camera_codec: Arc::new(RwLock::new(None)),
-            screen_codec: Arc::new(RwLock::new(None)),
+            screen_audio_track_remote: Arc::new(RwLock::new(None)),
+            screen_stream_id: RwLock::default(),
             is_camera_active: std::sync::atomic::AtomicBool::new(false),
             is_screen_active: std::sync::atomic::AtomicBool::new(false),
-            subscribed_tracks: Arc::new(RwLock::new(HashMap::new())),
+            is_screen_audio_active: std::sync::atomic::AtomicBool::new(false),
+            subscriptions: Mutex::default(),
         }
     }
 
-    /// Creates an Opus audio track for this peer session with a unique SSRC.
-    pub fn create_local_audio_track(producer_user_id: UserId) -> (Arc<TrackLocalStaticRTP>, u32) {
+    /// Creates an Opus audio track (microphone or screen audio) with a unique SSRC.
+    fn build_local_audio_track(
+        stream_name: String,
+        track_name: String,
+    ) -> (Arc<TrackLocalStaticRTP>, u32) {
         let ssrc = rand::random::<u32>();
-        let track_name = format!("audio-{}", producer_user_id);
-        let stream_name = format!("voice-{}", producer_user_id);
 
         let media_track = MediaStreamTrack::new(
             stream_name.clone(),
-            stream_name.clone(),
+            stream_name,
             track_name,
             RtpCodecKind::Audio,
             vec![RTCRtpEncodingParameters {
@@ -99,19 +103,22 @@ impl PeerSession {
         (Arc::new(TrackLocalStaticRTP::new(media_track)), ssrc)
     }
 
-    /// Maps a video mime type to its standard WebRTC RTP payload type.
-    pub fn payload_type_for_mime(mime: &str) -> u8 {
-        if mime.eq_ignore_ascii_case("video/VP8") {
-            96
-        } else if mime.eq_ignore_ascii_case("video/VP9") {
-            98
-        } else if mime.eq_ignore_ascii_case("video/H264") {
-            102
-        } else if mime.eq_ignore_ascii_case("video/AV1") {
-            45
-        } else {
-            96
-        }
+    /// Creates an Opus microphone audio track for this peer session with a unique SSRC.
+    pub fn create_local_audio_track(producer_user_id: UserId) -> (Arc<TrackLocalStaticRTP>, u32) {
+        Self::build_local_audio_track(
+            format!("voice-{producer_user_id}"),
+            format!("audio-{producer_user_id}"),
+        )
+    }
+
+    /// Creates an Opus screen-share system audio track for this peer session with a unique SSRC.
+    pub fn create_local_screen_audio_track(
+        producer_user_id: UserId,
+    ) -> (Arc<TrackLocalStaticRTP>, u32) {
+        Self::build_local_audio_track(
+            format!("screen-audio-stream-{producer_user_id}"),
+            format!("screen-audio-{producer_user_id}"),
+        )
     }
 
     /// Creates a video track (camera or screen) for this peer session with a unique SSRC
@@ -120,35 +127,28 @@ impl PeerSession {
         producer_user_id: UserId,
         track_type: TrackKindType,
         codec: Option<RTCRtpCodec>,
-    ) -> (Arc<TrackLocalStaticRTP>, u32, u8) {
+    ) -> (Arc<TrackLocalStaticRTP>, u32) {
         let ssrc = rand::random::<u32>();
         let prefix = match track_type {
             TrackKindType::Camera => "camera",
             TrackKindType::Screen => "screen",
             TrackKindType::Audio => "audio",
+            TrackKindType::ScreenAudio => "screen-audio",
         };
-        let track_name = format!("{prefix}-{}", producer_user_id);
+        let track_name = format!("{prefix}-{producer_user_id}-{ssrc}");
         let stream_name = format!("{prefix}-stream-{}", producer_user_id);
 
-        let (codec_obj, pt) = if let Some(ref c) = codec {
-            let pt = Self::payload_type_for_mime(&c.mime_type);
-            (c.clone(), pt)
-        } else {
-            (
-                RTCRtpCodec {
-                    mime_type: "video/VP8".to_string(),
-                    clock_rate: 90000,
-                    channels: 0,
-                    sdp_fmtp_line: String::new(),
-                    rtcp_feedback: Vec::new(),
-                },
-                96,
-            )
-        };
+        let codec_obj = codec.unwrap_or_else(|| RTCRtpCodec {
+            mime_type: "video/VP8".to_string(),
+            clock_rate: 90000,
+            channels: 0,
+            sdp_fmtp_line: String::new(),
+            rtcp_feedback: Vec::new(),
+        });
 
         let media_track = MediaStreamTrack::new(
-            stream_name.clone(),
-            stream_name.clone(),
+            stream_name,
+            track_name.clone(),
             track_name,
             RtpCodecKind::Video,
             vec![RTCRtpEncodingParameters {
@@ -161,7 +161,7 @@ impl PeerSession {
             }],
         );
 
-        (Arc::new(TrackLocalStaticRTP::new(media_track)), ssrc, pt)
+        (Arc::new(TrackLocalStaticRTP::new(media_track)), ssrc)
     }
 
     /// Dispatches an RTCP PictureLossIndication (PLI) packet to the publisher for an immediate keyframe.
@@ -169,7 +169,7 @@ impl PeerSession {
         let remote_opt = match track_type {
             TrackKindType::Camera => self.camera_track_remote.read().await.clone(),
             TrackKindType::Screen => self.screen_track_remote.read().await.clone(),
-            TrackKindType::Audio => None,
+            TrackKindType::Audio | TrackKindType::ScreenAudio => None,
         };
 
         if let Some(track) = remote_opt {
@@ -204,14 +204,15 @@ impl PeerSession {
         }
         self.pending_publisher_ice.write().await.clear();
         self.pending_subscriber_ice.write().await.clear();
-        self.subscribed_tracks.write().await.clear();
+        *self.subscriptions.lock().await = Subscriptions::default();
         *self.camera_track_remote.write().await = None;
         *self.screen_track_remote.write().await = None;
-        *self.camera_codec.write().await = None;
-        *self.screen_codec.write().await = None;
+        *self.screen_audio_track_remote.write().await = None;
         self.is_camera_active
             .store(false, std::sync::atomic::Ordering::Relaxed);
         self.is_screen_active
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.is_screen_audio_active
             .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
